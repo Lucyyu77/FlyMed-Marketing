@@ -41,6 +41,9 @@
   .bar2 { height:8px; background:#e4e7eb; border-radius:99px; overflow:hidden; margin-top:6px; } .bar2 i { display:block; height:100%; background:var(--g); }
   .seg { display:flex; gap:6px; margin-bottom:10px; } .seg button { flex:1; }
   .thumb { width:52px; height:52px; object-fit:cover; border-radius:8px; background:#eee; flex:none; }
+  .qtyin { width:76px; margin:0; text-align:center; font-size:18px; font-weight:700; padding:9px 4px; -moz-appearance:textfield; }
+  .qtyin::-webkit-outer-spin-button, .qtyin::-webkit-inner-spin-button { -webkit-appearance:none; margin:0; }
+  .thumb { cursor:zoom-in; }
   hr { border:0; border-top:1px solid var(--bd); margin:8px 0; }
 </style>
 </head>
@@ -60,6 +63,14 @@ const BOOT = (() => {
   return { liffId: '2012558042-gg5u5QNx', tab: q.get('tab') || st.get('tab') || '', no: q.get('no') || st.get('no') || '' };
 })();
 let READY = false;
+function relogin() {
+  let n = 0;
+  try { n = Number(sessionStorage.getItem('relogin') || 0); sessionStorage.setItem('relogin', String(n + 1)); } catch (e) {}
+  if (n >= 1) return false;
+  try { liff.logout(); } catch (e) {}
+  liff.login();
+  return true;
+}
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const money = n => '$' + Number(n || 0).toLocaleString();
@@ -82,7 +93,7 @@ async function act(fn, okMsg) {
   if (ST.busy) return; ST.busy = true;
   try { const r = await fn(); if (okMsg) toast(okMsg); return r; }
   catch (e) {
-    if (e.message === 'LOGIN') { toast('登入已過期，重新登入中…'); setTimeout(() => liff.login(), 800); }
+    if (e.message === 'LOGIN') { toast('登入已過期，重新登入中…'); setTimeout(relogin, 800); }
     else toast(e.message.replace(/^Error: /, ''));
     throw e;
   } finally { ST.busy = false; }
@@ -121,8 +132,12 @@ async function main() {
     if (!tabs().some(t => t[0] === ST.tab)) ST.tab = 'apply';
     render();
     READY = true;
+    try { sessionStorage.removeItem('relogin'); } catch (e2) {}
   } catch (e) {
-    $('#app').innerHTML = `<div class="card">啟動失敗：${esc(e.message)}<br><span class="mu">請確認是在 LINE 內開啟，並已完成 LIFF 設定。</span></div>`;
+    if (e.message === 'LOGIN' && relogin()) return;
+    $('#app').innerHTML = e.message === 'LOGIN'
+      ? `<div class="card"><div class="b">登入驗證失敗</div><div class="mu" style="margin-top:6px">伺服器無法確認你的 LINE 身分。<br>請確認 Apps Script 指令碼屬性 <b>LOGIN_CHANNEL_ID</b> 是 LIFF 所屬 LINE Login channel 的 Channel ID，並已部署新版本。<br>建議直接在手機 LINE 內開啟測試。</div></div>`
+      : `<div class="card">啟動失敗：${esc(e.message)}<br><span class="mu">請確認是在 LINE 內開啟，並已完成 LIFF 設定。</span></div>`;
   }
 }
 async function load() { ST.d = await call('init'); }
@@ -160,27 +175,41 @@ function cartInfo() {
   return { lines, total: lines.reduce((s, l) => s + l.qty * l.price, 0), count: lines.reduce((s, l) => s + l.qty, 0), ret: lines.some(l => l.returnable) };
 }
 function viewApply() {
-  const b = ST.d.budget, c = cartInfo();
+  const b = ST.d.budget;
+  const pct = b.monthly ? Math.min(100, Math.round(b.spent / b.monthly * 100)) : 0;
   const pubs = [...new Set(ST.d.items.map(x => x.publisher).filter(Boolean))];
   if (ST.pub && pubs.indexOf(ST.pub) < 0) ST.pub = '';
-  const pct = b.monthly ? Math.min(100, Math.round(b.spent / b.monthly * 100)) : 0;
   $('#app').innerHTML = (b.monthly ? `<div class="card"><div class="row"><span class="b">${esc(ST.d.user.dept)} 本月預算</span><span class="mu">${money(b.spent)} / ${money(b.monthly)}</span></div><div class="bar2"><i style="width:${pct}%;${pct > 90 ? 'background:var(--rd)' : ''}"></i></div></div>` : '') +
     `<div class="row" style="margin-bottom:10px"><select style="margin:0;flex:1" onchange="ST.pub=this.value;viewApply()"><option value="">全部出版社</option>${pubs.map(x => `<option value="${esc(x)}" ${ST.pub === x ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>` +
     `<label style="display:flex;align-items:center;gap:6px;margin:0;color:var(--tx);font-size:14px;white-space:nowrap"><input type="checkbox" style="width:auto;margin:0" ${ST.onlyStock ? 'checked' : ''} onchange="ST.onlyStock=this.checked;viewApply()">只顯示有庫存</label></div>` +
-    ST.d.items.filter(i => (!ST.onlyStock || i.stock > 0) && (!ST.pub || i.publisher === ST.pub)).map(i => `<div class="card"><div class="row">${i.image ? `<img class="thumb" src="${esc(i.image)}" onerror="this.style.display='none'">` : ''}<div style="flex:1"><div class="b">${esc(i.name)}${i.returnable ? ' <span class="tag" style="background:#e0ecff;color:#1d4ed8">需歸還</span>' : ''}</div>
+    ST.d.items.filter(i => (!ST.onlyStock || i.stock > 0) && (!ST.pub || i.publisher === ST.pub)).map(i => `<div class="card"><div class="row">${i.image ? `<img class="thumb" src="${esc(i.image)}" onclick="showImg(this.src)" onerror="this.style.display='none'">` : ''}<div style="flex:1"><div class="b">${esc(i.name)}${i.returnable ? ' <span class="tag" style="background:#e0ecff;color:#1d4ed8">需歸還</span>' : ''}</div>
       <div class="mu">${i.publisher ? esc(i.publisher) + ' · ' : ''}${esc(i.category)} · ${money(i.price)}/${esc(i.unit)}</div></div>
       <div style="text-align:center;min-width:56px">${i.stock < 1 ? '<div class="low" style="font-size:15px">缺貨</div>' : i.low ? `<div style="font-size:22px;font-weight:700;color:var(--am);line-height:1">${i.stock}</div><div style="font-size:11px;color:var(--am)">僅剩</div>` : `<div style="font-size:22px;font-weight:700;line-height:1">${i.stock}</div><div class="mu" style="font-size:11px">庫存</div>`}</div>
-      <div class="step"><button class="sec" onclick="qty('${esc(i.sku)}',-1)">−</button><span>${ST.cart[i.sku] || 0}</span><button onclick="qty('${esc(i.sku)}',1)" ${i.stock < 1 ? 'disabled' : ''}>+</button></div></div></div>`).join('') +
-    (c.count ? `<div class="card"><div class="b">申請資料</div>
+      <input class="qtyin" type="number" inputmode="numeric" min="0" max="${i.stock}" placeholder="0" value="${ST.cart[i.sku] || ''}" ${i.stock < 1 ? 'disabled' : ''} onfocus="this.select()" oninput="setQty('${esc(i.sku)}', this)"></div></div>`).join('') +
+    `<div id="applyBottom"></div>`;
+  renderApplyBottom();
+}
+/* 只重畫下方的申請資料與送出列，避免輸入數量時鍵盤被收起 */
+function renderApplyBottom() {
+  const c = cartInfo();
+  $('#applyBottom').innerHTML = c.count ? `<div class="card"><div class="b">申請資料</div>
       <label>用途 / 活動名稱</label><input id="pp" value="${esc(ST.form.purpose)}" oninput="ST.form.purpose=this.value" placeholder="例如：11 月台北展會">
       <label>需用日期</label><input id="nd" type="date" value="${esc(ST.form.needDate)}" oninput="ST.form.needDate=this.value">
       ${c.ret ? `<label>預計歸還日（含需歸還品項）</label><input id="dd" type="date" value="${esc(ST.form.dueDate)}" oninput="ST.form.dueDate=this.value">` : ''}</div>
-      <div class="bar"><div class="row"><div><div class="b">共 ${c.count} 件</div><div class="mu">預估 ${money(c.total)}</div></div><button onclick="submitReq()">送出申請</button></div></div><div style="height:70px"></div>` : '');
+      <div class="bar"><div class="row"><div><div class="b">共 ${c.count} 件</div><div class="mu">預估 ${money(c.total)}</div></div><button onclick="submitReq()">送出申請</button></div></div><div style="height:70px"></div>` : '';
 }
-function qty(sku, d) {
-  const it = ST.d.items.find(i => i.sku === sku); const n = Math.max(0, Math.min(it.stock, (ST.cart[sku] || 0) + d));
-  if (n) ST.cart[sku] = n; else delete ST.cart[sku];
-  const y = window.scrollY; viewApply(); window.scrollTo(0, y);
+function setQty(sku, el) {
+  const it = ST.d.items.find(i => i.sku === sku);
+  let n = Math.floor(Number(el.value));
+  if (!(n > 0)) delete ST.cart[sku];
+  else {
+    if (n > it.stock) { n = it.stock; el.value = n; toast(it.name + ' 最多 ' + it.stock + ' 件'); }
+    ST.cart[sku] = n;
+  }
+  renderApplyBottom();
+}
+function showImg(url) {
+  $('#modal').innerHTML = `<div class="mask" style="align-items:center" onclick="$('#modal').innerHTML=''"><img src="${esc(url)}" style="max-width:92%;max-height:80vh;border-radius:12px;background:#fff"></div>`;
 }
 async function submitReq() {
   const c = cartInfo(), f = ST.form;
@@ -242,7 +271,7 @@ async function decide(no, decision, force) {
 async function viewStock() {
   const items = await act(() => call('inventory'));
   $('#app').innerHTML = `<div class="seg"><button onclick="editItem()">＋ 新增品項</button><button class="sec" onclick="showTx()">異動紀錄</button></div>` +
-    items.map(i => `<div class="card" style="${i.active ? '' : 'opacity:.55'}"><div class="row"><div style="display:flex;gap:10px;align-items:center;flex:1">${i.image ? `<img class="thumb" src="${esc(i.image)}" onerror="this.style.display='none'">` : ''}<div><span class="b">${esc(i.name)}</span> <span class="mu">${esc(i.sku)}</span></div></div>
+    items.map(i => `<div class="card" style="${i.active ? '' : 'opacity:.55'}"><div class="row"><div style="display:flex;gap:10px;align-items:center;flex:1">${i.image ? `<img class="thumb" src="${esc(i.image)}" onclick="showImg(this.src)" onerror="this.style.display='none'">` : ''}<div><span class="b">${esc(i.name)}</span> <span class="mu">${esc(i.sku)}</span></div></div>
       <span class="${i.stock <= i.safety ? 'low' : 'b'}" style="font-size:20px">${i.stock}</span></div>
       <div class="mu">${i.publisher ? esc(i.publisher) + ' · ' : ''}${esc(i.category)} · ${money(i.price)}/${esc(i.unit)} · 安全庫存 ${i.safety}${i.returnable ? ' · 需歸還' : ''}${i.active ? '' : ' · 已停用'}</div>
       <div class="row" style="margin-top:8px;gap:6px"><button class="sm" style="flex:1" onclick="stockIn('${esc(i.sku)}','${esc(i.name)}')">進貨</button><button class="sm sec" style="flex:1" onclick="adjust('${esc(i.sku)}','${esc(i.name)}',${i.stock})">盤點</button><button class="sm sec" style="flex:1" onclick='editItem(${esc(JSON.stringify(i))})'>編輯</button><button class="sm sec" onclick="showTx('${esc(i.sku)}')">紀錄</button></div></div>`).join('');
